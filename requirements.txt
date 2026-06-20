@@ -15,3 +15,8 @@ prophet==1.1.5
 langchain==0.0.340
 chromadb==0.4.22
 Pillow==10.1.0
+
+# Authentication dependencies (NEW)
+python-jose[cryptography]==3.3.0
+passlib[bcrypt]==1.7.4
+bcrypt==4.1.2

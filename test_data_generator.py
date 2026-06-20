@@ -29,17 +29,79 @@ def create_database():
         DROP TABLE IF EXISTS financial_statements;
         DROP TABLE IF EXISTS management_kpis;
         DROP TABLE IF EXISTS financial_projections;
+        DROP TABLE IF EXISTS warehouse_stock;
+        DROP TABLE IF EXISTS warehouse_transfers;
+        DROP TABLE IF EXISTS warehouses;
+        DROP TABLE IF EXISTS user_activities;
+        DROP TABLE IF EXISTS users;
+        DROP TABLE IF EXISTS roles;
+        DROP TABLE IF EXISTS permissions;
         DROP TABLE IF EXISTS items;
         DROP TABLE IF EXISTS branches;
     """)
     
     cursor.executescript("""
-        -- Branches
+        -- Branches (UPDATED with new columns)
         CREATE TABLE branches (
             id INTEGER PRIMARY KEY AUTOINCREMENT,
             name TEXT UNIQUE,
             location TEXT,
-            branch_type TEXT DEFAULT 'retail'
+            branch_type TEXT DEFAULT 'retail',
+            has_store BOOLEAN DEFAULT 1,
+            has_kitchen BOOLEAN DEFAULT 1,
+            is_active BOOLEAN DEFAULT 1,
+            manager_id INTEGER,
+            created_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP,
+            updated_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP
+        );
+        
+        -- Users (for authentication)
+        CREATE TABLE users (
+            id INTEGER PRIMARY KEY AUTOINCREMENT,
+            username TEXT UNIQUE,
+            email TEXT UNIQUE,
+            hashed_password TEXT,
+            full_name TEXT,
+            phone TEXT,
+            is_active BOOLEAN DEFAULT 1,
+            is_superuser BOOLEAN DEFAULT 0,
+            branch_id INTEGER,
+            role_id INTEGER,
+            created_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP,
+            last_login TIMESTAMP,
+            FOREIGN KEY (branch_id) REFERENCES branches(id),
+            FOREIGN KEY (role_id) REFERENCES roles(id)
+        );
+        
+        -- Roles
+        CREATE TABLE roles (
+            id INTEGER PRIMARY KEY AUTOINCREMENT,
+            name TEXT UNIQUE,
+            description TEXT,
+            permissions TEXT
+        );
+        
+        -- Permissions
+        CREATE TABLE permissions (
+            id INTEGER PRIMARY KEY AUTOINCREMENT,
+            name TEXT UNIQUE,
+            resource TEXT,
+            action TEXT,
+            description TEXT
+        );
+        
+        -- User Activities
+        CREATE TABLE user_activities (
+            id INTEGER PRIMARY KEY AUTOINCREMENT,
+            user_id INTEGER,
+            action TEXT,
+            resource_type TEXT,
+            resource_id INTEGER,
+            details TEXT,
+            ip_address TEXT,
+            user_agent TEXT,
+            timestamp TIMESTAMP DEFAULT CURRENT_TIMESTAMP,
+            FOREIGN KEY (user_id) REFERENCES users(id)
         );
         
         -- Inventory Items
@@ -52,7 +114,7 @@ def create_database():
             cost_per_unit REAL DEFAULT 0.0
         );
         
-        -- Warehouse Central (HQ Bulk Storage)
+        -- Warehouse Central Stock
         CREATE TABLE warehouse_central_stock (
             id INTEGER PRIMARY KEY AUTOINCREMENT,
             item_id INTEGER,
@@ -62,7 +124,7 @@ def create_database():
             FOREIGN KEY (item_id) REFERENCES items(id)
         );
         
-        -- Warehouse Annex (Distribution Hub)
+        -- Warehouse Annex Stock
         CREATE TABLE warehouse_annex_stock (
             id INTEGER PRIMARY KEY AUTOINCREMENT,
             item_id INTEGER,
@@ -72,7 +134,7 @@ def create_database():
             FOREIGN KEY (item_id) REFERENCES items(id)
         );
         
-        -- Branch Store Room
+        -- Branch Store Stock
         CREATE TABLE branch_store_stock (
             id INTEGER PRIMARY KEY AUTOINCREMENT,
             branch_id INTEGER,
@@ -83,7 +145,7 @@ def create_database():
             FOREIGN KEY (item_id) REFERENCES items(id)
         );
         
-        -- Branch Kitchen
+        -- Branch Kitchen Stock
         CREATE TABLE branch_kitchen_stock (
             id INTEGER PRIMARY KEY AUTOINCREMENT,
             branch_id INTEGER,
@@ -95,7 +157,7 @@ def create_database():
             FOREIGN KEY (item_id) REFERENCES items(id)
         );
         
-        -- Inventory Movements (Complete Trail)
+        -- Inventory Movements
         CREATE TABLE inventory_movements (
             id INTEGER PRIMARY KEY AUTOINCREMENT,
             item_id INTEGER,
@@ -171,12 +233,63 @@ def create_database():
             generated_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP,
             FOREIGN KEY (branch_id) REFERENCES branches(id)
         );
+        
+        -- Warehouses
+        CREATE TABLE warehouses (
+            id INTEGER PRIMARY KEY AUTOINCREMENT,
+            name TEXT UNIQUE,
+            code TEXT UNIQUE,
+            location TEXT,
+            warehouse_type TEXT,
+            is_active BOOLEAN DEFAULT 1,
+            capacity REAL,
+            manager_id INTEGER,
+            created_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP,
+            updated_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP,
+            FOREIGN KEY (manager_id) REFERENCES users(id)
+        );
+        
+        -- Warehouse Stock
+        CREATE TABLE warehouse_stock (
+            id INTEGER PRIMARY KEY AUTOINCREMENT,
+            warehouse_id INTEGER,
+            item_id INTEGER,
+            quantity REAL DEFAULT 0,
+            min_threshold REAL DEFAULT 0,
+            max_threshold REAL DEFAULT 0,
+            avg_cost_per_unit REAL DEFAULT 0.0,
+            last_updated TIMESTAMP DEFAULT CURRENT_TIMESTAMP,
+            FOREIGN KEY (warehouse_id) REFERENCES warehouses(id),
+            FOREIGN KEY (item_id) REFERENCES items(id)
+        );
+        
+        -- Warehouse Transfers
+        CREATE TABLE warehouse_transfers (
+            id INTEGER PRIMARY KEY AUTOINCREMENT,
+            from_warehouse_id INTEGER,
+            to_warehouse_id INTEGER,
+            to_branch_id INTEGER,
+            item_id INTEGER,
+            quantity REAL,
+            transfer_date TIMESTAMP DEFAULT CURRENT_TIMESTAMP,
+            status TEXT DEFAULT 'PENDING',
+            created_by INTEGER,
+            approved_by INTEGER,
+            notes TEXT,
+            completed_at TIMESTAMP,
+            FOREIGN KEY (from_warehouse_id) REFERENCES warehouses(id),
+            FOREIGN KEY (to_warehouse_id) REFERENCES warehouses(id),
+            FOREIGN KEY (to_branch_id) REFERENCES branches(id),
+            FOREIGN KEY (item_id) REFERENCES items(id),
+            FOREIGN KEY (created_by) REFERENCES users(id),
+            FOREIGN KEY (approved_by) REFERENCES users(id)
+        );
     """)
     
     conn.commit()
     conn.close()
     print("✅ Database tables created/verified")
-
+    
 def insert_test_data():
     """Insert comprehensive test data with 45 days of history"""
     conn = sqlite3.connect(DB_PATH)

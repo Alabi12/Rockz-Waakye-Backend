@@ -1,4 +1,5 @@
 from fastapi import APIRouter, Depends, HTTPException
+from sqlalchemy import func
 from sqlalchemy.orm import Session
 from datetime import datetime, timedelta
 import json
@@ -6,11 +7,12 @@ import pandas as pd
 import numpy as np
 from app.database import get_db
 from app.models import (
-    FinancialTransaction, FinancialStatement, 
-    ManagementKPI, FinancialProjection,
     Branch, InventoryItem, InventoryMovement,
-    BranchStoreStock, BranchKitchenStock
+    BranchStoreStock, BranchKitchenStock,
+    FinancialTransaction, FinancialStatement, 
+    ManagementKPI, FinancialProjection
 )
+from app.dependencies import get_current_user
 
 router = APIRouter(prefix="/financial", tags=["Financial"])
 
@@ -159,12 +161,72 @@ def get_balance_sheet(branch_id: int, db: Session = Depends(get_db)):
         raise HTTPException(status_code=500, detail=str(e))
 
 # ============ KPIs ============
-
 @router.get("/kpis/{branch_id}")
 def get_kpis(branch_id: int, db: Session = Depends(get_db)):
-    """Get management KPIs"""
+    """Get management KPIs for a specific branch or all branches"""
     try:
-        # Calculate KPIs from data
+        # If branch_id is 4, get ALL branches (consolidated)
+        if branch_id == 4:
+            branches = db.query(Branch).all()
+            total_sales = 0
+            total_orders = 0
+            total_inventory = 0
+            
+            # Calculate totals across all branches
+            for branch in branches:
+                sales = db.query(InventoryMovement).filter(
+                    InventoryMovement.branch_id == branch.id,
+                    InventoryMovement.movement_type == 'KITCHEN_TO_SALES'
+                ).all()
+                branch_sales = sum([s.quantity * s.cost_per_unit for s in sales]) if sales else 0
+                total_sales += branch_sales
+                total_orders += len(sales)
+                
+                # Inventory
+                store_stock = db.query(BranchStoreStock).filter(
+                    BranchStoreStock.branch_id == branch.id
+                ).all()
+                total_inventory += sum([s.quantity for s in store_stock]) if store_stock else 0
+            
+            avg_transaction = total_sales / total_orders if total_orders > 0 else 0
+            
+            # Calculate sales growth (compare last 7 days vs previous 7 days)
+            today = datetime.utcnow().date()
+            last_week_start = today - timedelta(days=7)
+            last_week_end = today
+            prev_week_start = today - timedelta(days=14)
+            prev_week_end = today - timedelta(days=7)
+            
+            # Get sales for all branches in the last 7 days
+            last_week_sales = db.query(func.sum(InventoryMovement.total_cost)).filter(
+                InventoryMovement.movement_type == 'KITCHEN_TO_SALES',
+                func.date(InventoryMovement.timestamp) >= last_week_start,
+                func.date(InventoryMovement.timestamp) < last_week_end
+            ).scalar() or 0
+            
+            # Get sales for all branches in the previous 7 days
+            prev_week_sales = db.query(func.sum(InventoryMovement.total_cost)).filter(
+                InventoryMovement.movement_type == 'KITCHEN_TO_SALES',
+                func.date(InventoryMovement.timestamp) >= prev_week_start,
+                func.date(InventoryMovement.timestamp) < prev_week_end
+            ).scalar() or 0
+            
+            sales_growth = ((last_week_sales - prev_week_sales) / prev_week_sales * 100) if prev_week_sales > 0 else 0
+            
+            # Calculate inventory turnover (annualized)
+            avg_inventory = total_inventory / len(branches) if branches else 1
+            inventory_turnover = (total_sales * 12) / avg_inventory if avg_inventory > 0 else 0  # Annualized
+            
+            return {
+                "total_sales": float(total_sales),
+                "total_orders": total_orders,
+                "average_transaction": float(avg_transaction),
+                "inventory_turnover": float(inventory_turnover),
+                "sales_growth": float(sales_growth),
+                "customer_satisfaction": 4.2  # Placeholder - would need survey data
+            }
+        
+        # Single branch logic (existing code)
         sales = db.query(InventoryMovement).filter(
             InventoryMovement.branch_id == branch_id,
             InventoryMovement.movement_type == 'KITCHEN_TO_SALES'
@@ -180,20 +242,46 @@ def get_kpis(branch_id: int, db: Session = Depends(get_db)):
         store_stock = db.query(BranchStoreStock).filter(
             BranchStoreStock.branch_id == branch_id
         ).all()
-        avg_inventory = sum([s.quantity for s in store_stock]) / len(store_stock) if store_stock else 1
-        inventory_turnover = total_sales / avg_inventory if avg_inventory > 0 else 0
+        avg_inventory = sum([s.quantity for s in store_stock]) / len(store_stock) if store_stock and len(store_stock) > 0 else 1
+        inventory_turnover = (total_sales * 12) / avg_inventory if avg_inventory > 0 else 0  # Annualized
+        
+        # Calculate sales growth (compare last 7 days vs previous 7 days)
+        today = datetime.utcnow().date()
+        last_week_start = today - timedelta(days=7)
+        last_week_end = today
+        prev_week_start = today - timedelta(days=14)
+        prev_week_end = today - timedelta(days=7)
+        
+        last_week_sales = db.query(func.sum(InventoryMovement.total_cost)).filter(
+            InventoryMovement.branch_id == branch_id,
+            InventoryMovement.movement_type == 'KITCHEN_TO_SALES',
+            func.date(InventoryMovement.timestamp) >= last_week_start,
+            func.date(InventoryMovement.timestamp) < last_week_end
+        ).scalar() or 0
+        
+        prev_week_sales = db.query(func.sum(InventoryMovement.total_cost)).filter(
+            InventoryMovement.branch_id == branch_id,
+            InventoryMovement.movement_type == 'KITCHEN_TO_SALES',
+            func.date(InventoryMovement.timestamp) >= prev_week_start,
+            func.date(InventoryMovement.timestamp) < prev_week_end
+        ).scalar() or 0
+        
+        sales_growth = ((last_week_sales - prev_week_sales) / prev_week_sales * 100) if prev_week_sales > 0 else 0
         
         return {
             "total_sales": float(total_sales),
             "total_orders": total_orders,
             "average_transaction": float(avg_transaction),
             "inventory_turnover": float(inventory_turnover),
-            "sales_growth": 12.5,  # Placeholder
-            "customer_satisfaction": 4.2  # Placeholder
+            "sales_growth": float(sales_growth),
+            "customer_satisfaction": 4.2  # Placeholder - would need survey data
         }
     except Exception as e:
+        print(f"Error in KPIs: {e}")
+        import traceback
+        traceback.print_exc()
         raise HTTPException(status_code=500, detail=str(e))
-
+     
 # ============ PROJECTIONS ============
 
 @router.get("/projections/{branch_id}")
@@ -247,37 +335,56 @@ def get_projections(branch_id: int, days: int = 30, db: Session = Depends(get_db
         raise HTTPException(status_code=500, detail=str(e))
 
 # ============ GROWTH METRICS ============
-
 @router.get("/growth-metrics")
 def get_growth_metrics(db: Session = Depends(get_db)):
-    """Get business-wide growth metrics"""
+    """Get business-wide growth metrics for ALL branches"""
     try:
+        # Get ALL branches (not just active ones)
         branches = db.query(Branch).all()
-        metrics = []
         
+        if not branches:
+            return []
+        
+        metrics = []
         for branch in branches:
+            # Get sales data
             sales = db.query(InventoryMovement).filter(
                 InventoryMovement.branch_id == branch.id,
                 InventoryMovement.movement_type == 'KITCHEN_TO_SALES'
             ).all()
             
-            total_revenue = sum([s.quantity * s.cost_per_unit for s in sales]) if sales else 0
+            total_revenue = sum([(s.quantity * s.cost_per_unit) for s in sales]) if sales else 0
             total_sales_units = sum([s.quantity for s in sales]) if sales else 0
             
+            # Get store stock
             store_stock = db.query(BranchStoreStock).filter(
                 BranchStoreStock.branch_id == branch.id
             ).all()
             total_inventory = sum([s.quantity for s in store_stock]) if store_stock else 0
             
+            # Get kitchen stock
+            kitchen_stock = db.query(BranchKitchenStock).filter(
+                BranchKitchenStock.branch_id == branch.id
+            ).all()
+            total_kitchen = sum([k.quantity for k in kitchen_stock]) if kitchen_stock else 0
+            
             metrics.append({
                 "branch": branch.name,
+                "branch_id": branch.id,
                 "revenue": float(total_revenue),
-                "sales_units": total_sales_units,
-                "inventory_units": total_inventory,
+                "sales_units": float(total_sales_units),
+                "inventory_units": float(total_inventory),
+                "kitchen_units": float(total_kitchen),
                 "revenue_per_unit": float(total_revenue / total_sales_units) if total_sales_units > 0 else 0,
-                "inventory_health": float(total_inventory / len(store_stock)) if store_stock else 0
+                "inventory_health": float(total_inventory / len(store_stock)) if store_stock and len(store_stock) > 0 else 0,
+                "has_store": branch.has_store,
+                "has_kitchen": branch.has_kitchen,
+                "is_active": branch.is_active
             })
         
         return metrics
     except Exception as e:
+        print(f"Error in growth metrics: {e}")
+        import traceback
+        traceback.print_exc()
         raise HTTPException(status_code=500, detail=str(e))
