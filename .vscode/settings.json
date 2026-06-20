@@ -1,0 +1,12 @@
+{
+    "python.analysis.diagnosticSeverity": {
+        "reportMissingModuleSource": "none"
+    },
+    "python.analysis.ignore": [
+        "pytesseract",
+        "pdfplumber"
+    ],
+    "python.analysis.extraPaths": [
+        "./app"
+    ]
+}
